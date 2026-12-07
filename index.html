@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#EEF3EC">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Mój Domownik</title>
+<style>
+  :root{
+    --bg:#EEF3EC; --card:#fff; --ink:#1F2A24; --muted:#6B776F; --line:#DCE4DC;
+    --accent:#3E7C5A; --accent-soft:#DDEDE3; --warn:#B4642D; --warn-soft:#F6E6DA;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{padding:calc(18px + env(safe-area-inset-top)) 20px 8px}
+  header h1{margin:0;font-size:24px}
+  header h1::first-letter{text-transform:uppercase}
+  header .sub{color:var(--muted);font-size:14px;margin-top:2px}
+  main{padding:8px 16px calc(96px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto}
+  nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);
+    border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+  nav button{flex:1;border:0;background:none;padding:12px 0 14px;font:inherit;font-size:14px;color:var(--muted)}
+  nav button.on{color:var(--accent);font-weight:600}
+  nav .ico{display:block;font-size:20px;line-height:1.2}
+  .card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0;
+    box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  .row{display:flex;align-items:center;gap:12px}
+  .grow{flex:1;min-width:0}
+  .meta{color:var(--muted);font-size:13px}
+  .task .name{font-weight:500}
+  .task.done .name{text-decoration:line-through;color:var(--muted)}
+  .check{width:40px;height:40px;border-radius:50%;border:2px solid var(--accent);background:none;
+    color:var(--accent);font-size:20px;flex:none;cursor:pointer}
+  .task.done .check{background:var(--accent);color:#fff}
+  .btn{border:0;border-radius:10px;padding:10px 14px;font:inherit;font-size:15px;cursor:pointer;
+    background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .btn.primary{background:var(--accent);color:#fff}
+  .btn.ghost{background:none;color:var(--muted);font-weight:400;padding:8px}
+  .btn.danger{background:var(--warn-soft);color:var(--warn)}
+  .btn.full{width:100%}
+  .bar{height:10px;background:var(--line);border-radius:6px;overflow:hidden;margin:6px 0 2px}
+  .bar i{display:block;height:100%;background:var(--accent);transition:width .3s}
+  h2{font-size:17px;margin:22px 4px 4px;display:flex;align-items:center;gap:8px}
+  h2 .btn{margin-left:auto}
+  .due{font-size:12px;padding:2px 8px;border-radius:20px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+  .due.late{background:var(--warn-soft);color:var(--warn)}
+  .empty{text-align:center;padding:28px 10px}
+  .empty .big{font-size:42px}
+  label{display:block;font-size:14px;color:var(--muted);margin:12px 0 4px}
+  input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff}
+  .days{display:flex;gap:6px}
+  .days label{flex:1;margin:0;text-align:center;border:1px solid var(--line);border-radius:10px;padding:8px 0;
+    color:var(--ink);background:#fff;cursor:pointer}
+  .days input{display:none}
+  .days label.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  dialog{border:0;border-radius:16px;padding:18px;width:min(92vw,420px)}
+  dialog::backdrop{background:rgba(0,0,0,.35)}
+  .actions{display:flex;gap:8px;margin-top:18px}
+  .actions .sp{flex:1}
+  .steps{margin:10px 0 0 52px;padding:0;list-style:none}
+  .steps li{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line);cursor:pointer}
+  .steps li .box{width:20px;height:20px;border:2px solid var(--accent);border-radius:6px;flex:none;margin-top:1px;
+    display:flex;align-items:center;justify-content:center;font-size:13px;color:#fff}
+  .steps li.ok .box{background:var(--accent)}
+  .steps li.ok span{text-decoration:line-through;color:var(--muted)}
+  .note{margin:8px 0 0 52px;font-size:14px;color:var(--muted);font-style:italic;white-space:pre-wrap}
+  .more{border:0;background:none;color:var(--accent);font:inherit;font-size:13px;padding:0;cursor:pointer}
+  textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff;min-height:110px;resize:vertical}
+  .tag{font-size:10px;letter-spacing:.5px;background:var(--warn-soft);color:var(--warn);padding:1px 6px;border-radius:6px;font-weight:700}
+  .stats{display:flex;gap:10px}
+  .stats .card{flex:1;text-align:center;margin:0}
+  .stats b{display:block;font-size:24px}
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><div class="sub" id="sub"></div></header>
+<main id="view"></main>
+<nav>
+  <button data-tab="dzis"><span class="ico">☀️</span>Dziś</button>
+  <button data-tab="pokoje"><span class="ico">🏠</span>Pokoje</button>
+  <button data-tab="ustawienia"><span class="ico">⚙️</span>Ustawienia</button>
+</nav>
+<dialog id="dlg"></dialog>
+
+<script>
+const KEY = 'mojDomownik.v1';
+const DNI = ['Nd','Pn','Wt','Śr','Cz','Pt','So'];
+const uid = () => Math.random().toString(36).slice(2, 9);
+const ymd = d => { const z = new Date(d); z.setMinutes(z.getMinutes() - z.getTimezoneOffset()); return z.toISOString().slice(0, 10); };
+const today = () => ymd(new Date());
+const addDays = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return ymd(d); };
+const diff = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---------- dane startowe ----------
+function defaults() {
+  // [nazwa, co ile dni, minut, kroki, dodatki]  big = cały dom naraz, days = stały dzień, flex = termin na pogodę
+  const KURZE = ['Zetrzyj kurz na sucho','Przetrzyj na mokro'];
+  const rooms = [
+    ['Kuchnia','🍳',{},[['Przetrzyj fronty',7,15],['Odkurz szuflady',30,30],['Umyj lodówkę',30,20],
+      ['Zalej ociekaczkę kwaskiem',14,3],['Umyj zlew porządnie',3,10]]],
+    ['Salon','🛋️',{},[['Wytrzyj kurze na sucho i na mokro',7,20,KURZE]]],
+    ['Sypialnia','🛏️',{},[['Zmień pościel',30,10],['Wytrzyj kurze na sucho i na mokro',7,15,KURZE]]],
+    ['Gabinet','💻',{},[['Wytrzyj kurze na sucho i na mokro',7,15,KURZE],['Zrób porządek na biurku',7,10]]],
+    ['Łazienka','🛁',{},[['Umyj toaletę i bidetkę',7,15],['Umyj prysznic',7,15],['Wyczyść odpływ prysznica',30,15],
+      ['Wyczyść słuchawkę prysznicową',30,15],['Umyj umywalkę i lustro',7,10],['Zetrzyj kurze na sucho i na mokro',7,10,KURZE],
+      ['Wymień ręczniki',7,5,null,{days:[1]}]]],
+    ['Cały dom','🏡',{whole:true},[['Poodkurzaj podłogi',7,60,'POKOJE',{big:true,days:[6]}],
+      ['Umyj podłogi',7,60,['Nalej wody z płynem do wiadra','POKOJE','Wylej wodę i wypłucz mop'],{big:true,days:[6]}],
+      ['Pranie',7,20,null,{days:[1]}],['Składanie prania',7,15,null,{days:[2]}],['Prasowanie',7,30,null,{days:[3]}],['Podlej kwiaty',7,10],['Umyj okna',90,120,null,{big:true,flex:true}]]],
+    ['Korytarz','🚪',{},[['Uporządkuj buty i kurtki',7,10],['Zetrzyj kurze na sucho i na mokro',7,10,KURZE]]],
+    ['Ogródek','🌱',{outdoor:true,paused:true},[['Koszenie',14,180,null,{big:true,flex:true}],
+      ['Wyrywanie chwastów',14,180,null,{big:true,flex:true}],['Podlewanie',1,30,null,{flex:true}]]],
+  ];
+  const S = { v:1, settings:{ budget:30, rest:[] }, rooms:[], tasks:[], hist:{}, plan:null };
+  const t0 = today();
+  for (const [name, emoji, flags, tasks] of rooms) {
+    const id = uid(); S.rooms.push({ id, name, emoji, ...flags });
+    for (const [n, every, min, steps, extra] of tasks) {
+      // rozkładamy start, żeby nie wszystko wypadło jednego dnia
+      // duże zadania z dniem tygodnia startują razem (np. odkurzanie i mop w tę samą sobotę)
+      const back = extra?.days?.length ? every : 1 + Math.floor(Math.random() * every);
+      S.tasks.push({ id: uid(), room: id, name: n, every, min, steps: steps === 'POKOJE' ? ['POKOJE'] : (steps || []), note: '',
+        big: false, flex: false, days: [], ...(extra || {}), last: addDays(t0, -back) });
+    }
+  }
+  // kroki „pokój po pokoju” dla dużych zadań
+  const roomNames = indoor(S.rooms).map(r => r.name);
+  for (const t of S.tasks) t.steps = t.steps.flatMap(x => x === 'POKOJE' ? roomNames : [x]);
+  return S;
+}
+function indoor(rs) { return rs.filter(r => !r.whole && !r.outdoor); }
+function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.tasks) return s; } catch (e) {} return defaults(); }
+let S = load();
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+
+// ---------- logika ----------
+const room = id => S.rooms.find(r => r.id === id) || { name:'?', emoji:'•' };
+const task = id => S.tasks.find(t => t.id === id);
+const score = t => t.last ? diff(t.last, today()) / t.every : 99;
+const dueIn = t => t.last ? t.every - diff(t.last, today()) : 0;
+const active = t => !room(t.room).paused;
+const plannedOn = t => t.planned && t.planned >= today() ? t.planned : null;
+const fixed = t => (t.big || t.days?.length) && !t.flex;   // ma swój dzień, poza limitem minut
+function freqTxt(e) {
+  if (e === 1) return 'codziennie';
+  if (e % 30 === 0) return e === 30 ? 'co miesiąc' : `co ${e / 30} mies.`;
+  if (e % 7 === 0) return e === 7 ? 'co tydzień' : `co ${e / 7} tyg.`;
+  return `co ${e} dni`;
+}
+const isRest = d => S.settings.rest.includes(new Date(d + 'T12:00').getDay());
+const wday = d => new Date(d + 'T12:00').getDay();
+const DNI_DLUGO = ['niedziela','poniedziałek','wtorek','środa','czwartek','piątek','sobota'];
+// kiedy duże zadanie trafi na listę „Dziś”
+function nextDate(t) {
+  if (plannedOn(t)) return t.planned;
+  let d = t.last ? addDays(t.last, t.every) : today();
+  if (d < today()) d = today();
+  for (let i = 0; i < 21; i++) {
+    if (!isRest(d) && (!t.days?.length || t.days.includes(wday(d)))) return d;
+    d = addDays(d, 1);
+  }
+  return d;
+}
+const fmtDay = d => d === today() ? 'dziś' : d === addDays(today(), 1) ? 'jutro'
+  : `${DNI_DLUGO[wday(d)]} ${d.slice(8, 10)}.${d.slice(5, 7)}`;
+
+function ensurePlan() {
+  const d = today();
+  if (S.plan && S.plan.date === d) return;
+  const ids = [];
+  if (!isRest(d)) {
+    let sum = 0;
+    // duże zadania na ten dzień (w kolejności z listy, np. najpierw odkurzanie, potem mopowanie)
+    for (const t of S.tasks.filter(t => active(t) && (t.planned === d || (fixed(t) && !plannedOn(t) && nextDate(t) === d)))) { ids.push(t.id); sum += t.min; }
+    const cand = S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && score(t) >= 1).sort((a, b) => score(b) - score(a));
+    for (const t of cand) {
+      if (sum + t.min > S.settings.budget && ids.length) continue;
+      ids.push(t.id); sum += t.min;
+      if (sum >= S.settings.budget) break;
+    }
+  }
+  S.plan = { date: d, ids, done: [], skipped: [], prev: {}, st: {} };
+  save();
+}
+function markDone(id) {
+  const t = task(id); if (!t) return;
+  const d = today();
+  S.plan.prev[id] = t.last;
+  S.plan.prevPl = S.plan.prevPl || {}; S.plan.prevPl[id] = t.planned || null;
+  t.last = d; t.planned = null;
+  if (!S.plan.done.includes(id)) S.plan.done.push(id);
+  S.hist[d] = (S.hist[d] || 0) + 1;
+  save();
+}
+function undoDone(id) {
+  const t = task(id); if (!t) return;
+  const d = today();
+  if (id in S.plan.prev) t.last = S.plan.prev[id];
+  if (S.plan.prevPl && id in S.plan.prevPl) t.planned = S.plan.prevPl[id];
+  S.plan.done = S.plan.done.filter(x => x !== id);
+  S.hist[d] = Math.max(0, (S.hist[d] || 1) - 1);
+  save();
+}
+function toggleStep(id, i) {
+  const t = task(id); if (!t) return;
+  S.plan.st = S.plan.st || {};
+  const a = S.plan.st[id] = S.plan.st[id] || [];
+  a[i] = !a[i];
+  const all = t.steps.every((_, k) => a[k]);
+  if (all && !S.plan.done.includes(id)) markDone(id);
+  else if (!all && S.plan.done.includes(id)) undoDone(id);
+  else save();
+}
+const stepsDone = t => { const a = (S.plan.st || {})[t.id] || []; return t.steps.filter((_, k) => a[k]).length; };
+const open = new Set();
+function setPlanned(t, d) {
+  t.planned = d || null;
+  if (d === today() && !S.plan.ids.includes(t.id)) S.plan.ids.push(t.id);
+  if (d && d !== today() && S.plan.ids.includes(t.id) && !S.plan.done.includes(t.id)) S.plan.ids = S.plan.ids.filter(x => x !== t.id);
+  save();
+}
+function skip(id) { S.plan.ids = S.plan.ids.filter(x => x !== id); S.plan.skipped.push(id); save(); }
+function addExtra() {
+  const used = new Set([...S.plan.ids, ...S.plan.skipped, ...S.plan.done]);
+  const t = S.tasks.filter(t => active(t) && !t.big && !t.flex && !used.has(t.id) && t.last !== today()).sort((a, b) => score(b) - score(a))[0];
+  if (t) { S.plan.ids.push(t.id); save(); }
+  return !!t;
+}
+function streak() {
+  let d = today(), n = 0;
+  if (!(S.hist[d] > 0)) d = addDays(d, -1);
+  for (let i = 0; i < 3650; i++) {
+    if (S.hist[d] > 0) n++;
+    else if (!isRest(d)) break;
+    d = addDays(d, -1);
+  }
+  return n;
+}
+
+// ---------- widoki ----------
+let tab = 'dzis';
+const V = document.getElementById('view');
+
+function render() {
+  ensurePlan();
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  document.getElementById('title').textContent =
+    new Date().toLocaleDateString('pl-PL', { weekday:'long', day:'numeric', month:'long' });
+  const s = streak();
+  document.getElementById('sub').textContent = s ? `Seria: ${s} ${s === 1 ? 'dzień' : 'dni'} z rzędu 🔥` : 'Zacznij serię od jednego zadania';
+  ({ dzis: viewToday, pokoje: viewRooms, ustawienia: viewSettings })[tab]();
+}
+
+function dueBadge(t) {
+  const n = dueIn(t);
+  if (t.last === today()) return '<span class="due">zrobione dziś</span>';
+  if (plannedOn(t)) return `<span class="due">📅 ${fmtDay(t.planned)}</span>`;
+  if (t.flex) return n <= 0 ? '<span class="due late">do wyboru</span>' : `<span class="due">za ${n} d.</span>`;
+  if (fixed(t)) return `<span class="due ${n < 0 ? 'late' : ''}">${fmtDay(nextDate(t))}</span>`;
+  if (n < 0) return `<span class="due late">zaległe ${-n} d.</span>`;
+  if (n === 0) return '<span class="due late">na dziś</span>';
+  return `<span class="due">za ${n} d.</span>`;
+}
+
+const kroki = n => n === 1 ? 'krok' : ([2,3,4].includes(n % 10) && ![12,13,14].includes(n % 100)) ? 'kroki' : 'kroków';
+const hasMore = t => (t.steps && t.steps.length) || t.note;
+function details(t) {
+  const a = (S.plan.st || {})[t.id] || [], done = S.plan.done.includes(t.id);
+  let h = '';
+  if (t.steps?.length) h += '<ul class="steps">' + t.steps.map((s, i) => {
+    const ok = a[i] || done;
+    return `<li class="${ok ? 'ok' : ''}" data-act="step" data-id="${t.id}" data-i="${i}"><span class="box">${ok ? '✓' : ''}</span><span>${esc(s)}</span></li>`;
+  }).join('') + '</ul>';
+  if (t.note) h += `<div class="note">${esc(t.note)}</div>`;
+  return h;
+}
+function viewToday() {
+  const P = S.plan;
+  const list = [...P.ids, ...P.done.filter(id => !P.ids.includes(id))].map(task).filter(Boolean);
+  const total = list.reduce((a, t) => a + t.min, 0);
+  const doneMin = list.filter(t => P.done.includes(t.id)).reduce((a, t) => a + t.min, 0);
+  const allDone = list.length && list.every(t => P.done.includes(t.id));
+  let h = '';
+  if (list.length) {
+    h += `<div class="card"><div class="row"><div class="grow"><b>${doneMin} z ${total} min</b>
+      <div class="meta">${P.done.length} z ${list.length} zadań</div></div></div>
+      <div class="bar"><i style="width:${total ? Math.round(doneMin / total * 100) : 0}%"></i></div></div>`;
+  }
+  if (!list.length) {
+    h += `<div class="empty"><div class="big">${isRest(P.date) ? '🌿' : '😌'}</div>
+      <p>${isRest(P.date) ? 'Dziś dzień wolny od sprzątania.' : 'Na dziś nic nie zalega. Dom ogarnięty!'}</p></div>`;
+  } else if (allDone) {
+    h += `<div class="empty"><div class="big">🎉</div><p>Wszystko na dziś zrobione.</p></div>`;
+  }
+  for (const t of list) {
+    const done = P.done.includes(t.id), r = room(t.room);
+    h += `<div class="card task ${done ? 'done' : ''}"><div class="row">
+      <button class="check" data-act="${done ? 'undo' : 'done'}" data-id="${t.id}">✓</button>
+      <div class="grow"><div class="name">${esc(t.name)} <button class="more" data-act="editTask" data-id="${t.id}" title="Zmień czas i częstotliwość">✎</button></div>
+      <div class="meta">${t.big ? '<b class="tag">DUŻE</b> ' : ''}${r.emoji} ${esc(r.name)} · ${t.min} min</div>
+      ${hasMore(t) ? `<button class="more" data-act="toggle" data-id="${t.id}">${t.steps?.length ? `${stepsDone(t)}/${t.steps.length} ${kroki(t.steps.length)}` : 'notatka'} ${open.has(t.id) ? '▴' : '▾'}</button>` : ''}</div>
+      ${done ? '' : `<button class="btn ghost" data-act="skip" data-id="${t.id}">Pomiń</button>`}
+      </div>${open.has(t.id) ? details(t) : ''}</div>`;
+  }
+  h += `<button class="btn full" data-act="extra" style="margin-top:12px">+ Dorzuć coś jeszcze</button>`;
+  const flex = S.tasks.filter(t => t.flex && active(t) && !plannedOn(t) && dueIn(t) <= 3 && !P.ids.includes(t.id) && t.last !== today());
+  if (flex.length) h += `<h2>Wybierz dzień (np. pod pogodę)</h2>` + flex.map(t =>
+    `<div class="card row"><div class="grow"><div class="name">${room(t.room).emoji} ${esc(t.name)}</div>
+     <div class="meta">${t.min} min · ${freqTxt(t.every)}${dueIn(t) > 0 ? ` · termin za ${dueIn(t)} d.` : ''}</div></div>
+     <label class="btn ghost" title="Wybierz datę" style="margin:0;position:relative">📅<input type="date" data-plan="${t.id}" min="${today()}" style="position:absolute;inset:0;opacity:0"></label>
+     <button class="btn" data-act="today" data-id="${t.id}">Dziś</button></div>`).join('');
+  const nextBig = S.tasks.filter(t => (plannedOn(t) || fixed(t)) && active(t) && !P.ids.includes(t.id) && t.last !== today())
+    .map(t => [t, nextDate(t)]).sort((a, b) => a[1] < b[1] ? -1 : 1).slice(0, 6);
+  if (nextBig.length) h += `<h2>Zaplanowane</h2>` + nextBig.map(([t, d]) =>
+    `<div class="card row"><div class="grow"><div class="name">${room(t.room).emoji} ${esc(t.name)}</div>
+     <div class="meta">${t.min} min</div></div>
+     <label class="due" style="position:relative;cursor:pointer">${plannedOn(t) ? '📅 ' : ''}${fmtDay(d)}<input type="date" data-plan="${t.id}" min="${today()}" value="${d}" style="position:absolute;inset:0;opacity:0"></label></div>`).join('');
+  V.innerHTML = h;
+}
+
+function viewRooms() {
+  let h = '<p class="meta" style="margin:4px">Kliknij zadanie, żeby zmienić czas, częstotliwość, kroki albo dzień.</p>';
+  for (const r of S.rooms) {
+    const ts = S.tasks.filter(t => t.room === r.id).sort((a, b) => dueIn(a) - dueIn(b));
+    h += `<h2 style="${r.paused ? 'opacity:.55' : ''}">${r.emoji} ${esc(r.name)}${r.paused ? ' <span class="meta">· wstrzymany</span>' : ''} <button class="btn ghost" data-act="editRoom" data-id="${r.id}">Edytuj</button></h2>`;
+    for (const t of ts) {
+      h += `<div class="card task" style="${r.paused ? 'opacity:.55' : ''}"><div class="row">
+        <div class="grow" data-act="editTask" data-id="${t.id}" style="cursor:pointer">
+          <div class="name">${esc(t.name)} <span class="meta">✎</span></div>
+          <div class="meta">${freqTxt(t.every)} · ${t.min} min${t.steps?.length ? ` · ${t.steps.length} ${kroki(t.steps.length)}` : ''}${t.note ? ' · 📝' : ''}${t.big || t.days?.length || t.flex ? '<br>' : ''}${t.big ? '<b class="tag">DUŻE</b> ' : ''}${t.days?.length && !t.flex ? 'w ' + t.days.map(x => DNI[x]).join(', ') : ''}${t.flex ? '☀️ termin na pogodę' : ''}</div></div>
+        ${dueBadge(t)}
+        ${t.last === today() ? '' : `<button class="check" data-act="quick" data-id="${t.id}" title="Zrobione dziś">✓</button>`}
+      </div></div>`;
+    }
+    h += `<button class="btn ghost" data-act="newTask" data-id="${r.id}">+ Zadanie</button>`;
+  }
+  h += `<button class="btn full" data-act="newRoom" style="margin-top:20px">+ Dodaj pokój</button>`;
+  V.innerHTML = h;
+}
+
+function viewSettings() {
+  const days7 = Object.values(S.hist).filter(Boolean);
+  const totalDone = days7.reduce((a, b) => a + b, 0);
+  let h = `<div class="stats"><div class="card"><b>${streak()}</b><span class="meta">seria</span></div>
+    <div class="card"><b>${totalDone}</b><span class="meta">zadań zrobionych</span></div>
+    <div class="card"><b>${S.tasks.length}</b><span class="meta">zadań w planie</span></div></div>`;
+  h += `<div class="card"><label>Ile minut dziennie?</label>
+    <select id="budget">${[10, 15, 20, 30, 45].map(m => `<option ${m === S.settings.budget ? 'selected' : ''} value="${m}">${m} minut</option>`).join('')}</select>
+    <label>Dni wolne od sprzątania</label>
+    <div class="days">${[1,2,3,4,5,6,0].map(d => `<label class="${S.settings.rest.includes(d) ? 'on' : ''}"><input type="checkbox" data-day="${d}" ${S.settings.rest.includes(d) ? 'checked' : ''}>${DNI[d]}</label>`).join('')}</div>
+    <p class="meta">Zmiany obowiązują od jutra (dzisiejsza lista się nie przetasuje).</p></div>`;
+  h += `<div class="card"><b>Kopia danych</b><p class="meta">Dane są zapisane tylko w tej przeglądarce. Zrób kopię, zanim wyczyścisz przeglądarkę albo zmienisz telefon.</p>
+    <div class="actions"><button class="btn" data-act="export">Pobierz kopię</button>
+    <label class="btn" style="margin:0;color:var(--accent)">Wczytaj kopię<input type="file" id="imp" accept=".json" hidden></label></div></div>`;
+  h += `<button class="btn danger full" data-act="reset">Zacznij od nowa</button>`;
+  V.innerHTML = h;
+  document.getElementById('budget').onchange = e => { S.settings.budget = +e.target.value; save(); };
+  V.querySelectorAll('[data-day]').forEach(cb => cb.onchange = () => {
+    const d = +cb.dataset.day;
+    S.settings.rest = cb.checked ? [...S.settings.rest, d] : S.settings.rest.filter(x => x !== d);
+    save(); render();
+  });
+  document.getElementById('imp').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    f.text().then(txt => {
+      try { const s = JSON.parse(txt); if (!s.tasks || !s.rooms) throw 0; S = s; save(); render(); alert('Kopia wczytana.'); }
+      catch (err) { alert('To nie jest plik kopii Mojego Domownika.'); }
+    });
+  };
+}
+
+// ---------- okienka ----------
+const dlg = document.getElementById('dlg');
+function taskForm(t, roomId) {
+  const isNew = !t;
+  t = t || { name:'', room: roomId, every: 7, min: 10, steps: [], note: '', big: false, flex: false, days: [] };
+  const unit = t.every % 30 === 0 ? 30 : t.every % 7 === 0 ? 7 : 1;
+  dlg.innerHTML = `<form method="dialog"><b>${isNew ? 'Nowe zadanie' : 'Edytuj zadanie'}</b>
+    <label>Co zrobić</label><input name="name" required value="${esc(t.name)}">
+    <label>Pokój</label><select name="room">${S.rooms.map(r => `<option value="${r.id}" ${r.id === t.room ? 'selected' : ''}>${r.emoji} ${esc(r.name)}</option>`).join('')}</select>
+    <label>Jak często</label>
+    <div class="row"><span>co</span><input name="every" type="number" min="1" max="365" value="${t.every / unit}" style="width:80px">
+      <select name="unit">${[[1,'dni'],[7,'tygodni(e)'],[30,'miesięcy / miesiąc']].map(([v, n]) => `<option value="${v}" ${v === unit ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    <label>Ile minut zajmuje</label><input name="min" type="number" min="1" max="600" value="${t.min}">
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="big" style="width:auto" ${t.big ? 'checked' : ''}>
+      Duże zadanie – cały dom naraz (np. odkurzanie, mopowanie)</label>
+    <div id="bigbox" ${t.big ? '' : 'hidden'}><button type="button" class="btn ghost" id="addRooms">+ Wstaw pokoje jako kroki</button></div>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="flex" style="width:auto" ${t.flex ? 'checked' : ''}>
+      Termin na pogodę – sama wybieram dzień (np. okna, ogródek)</label>
+    <div id="daybox" ${t.flex ? 'hidden' : ''}><label>Stały dzień tygodnia (opcjonalnie)</label>
+      <div class="days">${[1,2,3,4,5,6,0].map(d => `<label class="${(t.days || []).includes(d) ? 'on' : ''}"><input type="checkbox" data-fday="${d}" ${(t.days || []).includes(d) ? 'checked' : ''}>${DNI[d]}</label>`).join('')}</div></div>
+    <label>Konkretna data (opcjonalnie – np. okna, gdy będzie ładna pogoda)</label>
+    <div class="row"><input type="date" name="planned" min="${today()}" value="${plannedOn(t) || ''}">
+      <button type="button" class="btn ghost" id="clearDate">Bez daty</button></div>
+    <label>Kroki (każdy w nowej linii, opcjonalnie)</label>
+    <textarea name="steps" placeholder="np.&#10;Zdejmij ruszty i namocz&#10;Spryskaj płytę odtłuszczaczem">${esc((t.steps || []).join('\n'))}</textarea>
+    <label>Notatka (czym, gdzie, uwagi)</label><input name="note" value="${esc(t.note || '')}" placeholder="np. płyn do szkła stoi pod zlewem">
+    <div class="actions">${isNew ? '' : '<button class="btn danger" value="del">Usuń</button>'}<span class="sp"></span>
+    <button class="btn ghost" value="cancel" formnovalidate>Anuluj</button><button class="btn primary" value="ok">Zapisz</button></div></form>`;
+  dlg.showModal();
+  const fm = dlg.querySelector('form');
+  fm.big.onchange = () => { document.getElementById('bigbox').hidden = !fm.big.checked; };
+  document.getElementById('clearDate').onclick = () => { fm.planned.value = ''; };
+  fm.flex.onchange = () => { document.getElementById('daybox').hidden = fm.flex.checked; };
+  fm.querySelectorAll('[data-fday]').forEach(cb => cb.onchange = () => cb.parentElement.classList.toggle('on', cb.checked));
+  document.getElementById('addRooms').onclick = () => {
+    const names = indoor(S.rooms).map(r => r.name);
+    fm.steps.value = (fm.steps.value.trim() ? fm.steps.value.trim() + '\n' : '') + names.join('\n');
+  };
+  dlg.onclose = () => {
+    const f = dlg.querySelector('form'), v = dlg.returnValue;
+    if (v === 'del' && confirm(`Usunąć „${t.name}”?`)) S.tasks = S.tasks.filter(x => x.id !== t.id);
+    if (v === 'ok' && f.name.value.trim()) {
+      const data = { name: f.name.value.trim(), room: f.room.value, every: Math.max(1, Math.round((+f.every.value || 1) * +f.unit.value)), min: Math.max(1, +f.min.value || 10),
+        steps: f.steps.value.split('\n').map(x => x.trim()).filter(Boolean), note: f.note.value.trim(),
+        planned: f.planned.value || null, big: f.big.checked, flex: f.flex.checked, days: f.flex.checked ? [] : [...f.querySelectorAll('[data-fday]:checked')].map(x => +x.dataset.fday) };
+      if (!isNew && JSON.stringify(data.steps) !== JSON.stringify(t.steps || []) && S.plan.st) delete S.plan.st[t.id];
+      if (isNew) S.tasks.push({ id: uid(), ...data, last: addDays(today(), -Math.max(1, data.every - 1)) });
+      else Object.assign(t, data);
+      const tt = isNew ? S.tasks[S.tasks.length - 1] : t;
+      setPlanned(tt, data.planned);
+    }
+    save(); render();
+  };
+}
+function roomForm(r) {
+  const isNew = !r; r = r || { name:'', emoji:'🏠' };
+  dlg.innerHTML = `<form method="dialog"><b>${isNew ? 'Nowy pokój' : 'Edytuj pokój'}</b>
+    <div class="row"><div style="width:70px"><label>Ikona</label><input name="emoji" value="${esc(r.emoji)}" maxlength="4"></div>
+    <div class="grow"><label>Nazwa</label><input name="name" required value="${esc(r.name)}"></div></div>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="paused" style="width:auto" ${r.paused ? 'checked' : ''}>
+      Wstrzymaj pokój (np. ogródek zimą) – jego zadania nie wpadają na listę</label>
+    <div class="actions">${isNew ? '' : '<button class="btn danger" value="del">Usuń</button>'}<span class="sp"></span>
+    <button class="btn ghost" value="cancel" formnovalidate>Anuluj</button><button class="btn primary" value="ok">Zapisz</button></div></form>`;
+  dlg.showModal();
+  dlg.onclose = () => {
+    const f = dlg.querySelector('form'), v = dlg.returnValue;
+    if (v === 'del' && confirm(`Usunąć pokój „${r.name}” razem z jego zadaniami?`)) {
+      S.rooms = S.rooms.filter(x => x.id !== r.id); S.tasks = S.tasks.filter(t => t.room !== r.id);
+    }
+    if (v === 'ok' && f.name.value.trim()) {
+      if (isNew) S.rooms.push({ id: uid(), name: f.name.value.trim(), emoji: f.emoji.value.trim() || '🏠', paused: f.paused.checked });
+      else { r.name = f.name.value.trim(); r.emoji = f.emoji.value.trim() || r.emoji; r.paused = f.paused.checked; }
+    }
+    save(); render();
+  };
+}
+
+// ---------- kliknięcia ----------
+document.querySelector('nav').onclick = e => { const b = e.target.closest('button'); if (b) { tab = b.dataset.tab; render(); scrollTo(0, 0); } };
+V.onclick = e => {
+  if (e.target.matches('input[type=date]')) { try { e.target.showPicker(); } catch (err) {} return; }
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const id = el.dataset.id;
+  switch (el.dataset.act) {
+    case 'done': { const t = task(id); if (t?.steps?.length) { S.plan.st = S.plan.st || {}; S.plan.st[id] = t.steps.map(() => true); } markDone(id); break; }
+    case 'undo': undoDone(id); if (S.plan.st) delete S.plan.st[id]; break;
+    case 'skip': skip(id); break;
+    case 'today': if (!S.plan.ids.includes(id)) S.plan.ids.push(id); save(); break;
+    case 'toggle': open.has(id) ? open.delete(id) : open.add(id); break;
+    case 'step': toggleStep(id, +el.dataset.i); break;
+    case 'extra': if (!addExtra()) alert('Wszystko już na liście albo zrobione dziś.'); break;
+    case 'quick': markDone(id); break;
+    case 'editTask': return taskForm(task(id));
+    case 'newTask': return taskForm(null, id);
+    case 'editRoom': return roomForm(S.rooms.find(r => r.id === id));
+    case 'newRoom': return roomForm(null);
+    case 'export': {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type:'application/json' }));
+      a.download = `moj-domownik-${today()}.json`; a.click(); return;
+    }
+    case 'reset': if (confirm('Usunąć wszystkie Twoje zadania i historię i zacząć od listy startowej?')) { S = defaults(); save(); } break;
+  }
+  render();
+};
+V.onchange = e => {
+  const id = e.target.dataset?.plan; if (!id || !e.target.value) return;
+  setPlanned(task(id), e.target.value); render();
+};
+// odświeżenie po północy / powrocie do aplikacji
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+render();
+</script>
+</body>
+</html>
