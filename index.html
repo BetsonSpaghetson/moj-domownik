@@ -171,7 +171,7 @@ const fmtDay = d => d === today() ? 'dziś' : d === addDays(today(), 1) ? 'jutro
 
 function ensurePlan() {
   const d = today();
-  if (S.plan && S.plan.date === d) return;
+  if (S.plan && S.plan.date === d) { topUp(); return; }
   // zadanie z wybraną datą wpada zawsze – także w dzień wolny
   const ids = S.tasks.filter(t => active(t) && t.planned === d).map(t => t.id);
   // zadania ze stałym dniem / duże (w kolejności z listy, np. najpierw odkurzanie, potem mop)
@@ -179,14 +179,17 @@ function ensurePlan() {
   if (!isRest(d)) {
     let sum = S.tasks.filter(t => ids.includes(t.id)).reduce((a, t) => a + t.min, 0);
     const cand = isExtra(d) ? [] : S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && score(t) >= 1).sort((a, b) => score(b) - score(a));
-    for (const t of cand) {
-      if (sum + t.min > S.settings.budget && ids.length) continue;
-      ids.push(t.id); sum += t.min;
-      if (sum >= S.settings.budget) break;
-    }
+    for (const t of cand) ids.push(t.id);   // wszystko, co na dziś i zaległe
   }
   S.plan = { date: d, ids, done: [], skipped: [], prev: {}, st: {} };
   save();
+}
+// dopisuje do dzisiejszej listy zadania, które są na dziś, a jeszcze ich nie ma
+function topUp() {
+  const d = today(); if (isRest(d) || isExtra(d)) return;
+  const used = new Set([...S.plan.ids, ...S.plan.skipped, ...S.plan.done]);
+  const add = S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && !used.has(t.id) && t.last !== d && score(t) >= 1);
+  if (add.length) { add.sort((a, b) => score(b) - score(a)).forEach(t => S.plan.ids.push(t.id)); save(); }
 }
 function markDone(id) {
   const t = task(id); if (!t) return;
@@ -351,9 +354,7 @@ function viewSettings() {
   let h = `<div class="stats"><div class="card"><b>${streak()}</b><span class="meta">seria</span></div>
     <div class="card"><b>${totalDone}</b><span class="meta">zadań zrobionych</span></div>
     <div class="card"><b>${S.tasks.length}</b><span class="meta">zadań w planie</span></div></div>`;
-  h += `<div class="card"><label>Ile minut dziennie?</label>
-    <select id="budget">${[10, 15, 20, 30, 45].map(m => `<option ${m === S.settings.budget ? 'selected' : ''} value="${m}">${m} minut</option>`).join('')}</select>
-    <label>Jakie są dni tygodnia? (klikaj, żeby zmienić)</label>
+  h += `<div class="card"><label>Jakie są dni tygodnia? (klikaj, żeby zmienić)</label>
     <div class="days">${[1,2,3,4,5,6,0].map(d => { const k = dayKind(d);
       return `<label class="${k === 'rest' ? 'on' : ''}" style="${k === 'extra' ? 'background:var(--warn-soft);color:var(--warn);border-color:var(--warn-soft)' : ''}"><input type="checkbox" data-day="${d}">${DNI[d]}<br><small>${k === 'rest' ? 'wolne' : k === 'extra' ? 'extra' : 'zwykły'}</small></label>`; }).join('')}</div>
     <p class="meta"><b>zwykły</b> – codzienne zadania · <b>extra</b> – tylko duże i zaplanowane (np. okna) · <b>wolne</b> – nic samo nie wpada; pojawi się tylko to, czemu sama dasz datę 📅 albo stały dzień</p>
@@ -363,7 +364,6 @@ function viewSettings() {
     <label class="btn" style="margin:0;color:var(--accent)">Wczytaj kopię<input type="file" id="imp" accept=".json" hidden></label></div></div>`;
   h += `<button class="btn danger full" data-act="reset">Zacznij od nowa</button>`;
   V.innerHTML = h;
-  document.getElementById('budget').onchange = e => { S.settings.budget = +e.target.value; save(); };
   V.querySelectorAll('[data-day]').forEach(cb => cb.onchange = () => {
     const d = +cb.dataset.day, k = dayKind(d);
     S.settings.rest = S.settings.rest.filter(x => x !== d);
