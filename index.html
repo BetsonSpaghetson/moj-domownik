@@ -69,6 +69,18 @@
   .more{border:0;background:none;color:var(--accent);font:inherit;font-size:13px;padding:0;cursor:pointer}
   textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff;min-height:110px;resize:vertical}
   .tag{font-size:10px;letter-spacing:.5px;background:var(--warn-soft);color:var(--warn);padding:1px 6px;border-radius:6px;font-weight:700}
+  .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:6px}
+  .cal .hd{font-size:11px;color:var(--muted);text-align:center;padding:2px 0}
+  .cal button{border:0;border-radius:8px;background:var(--bg);padding:6px 0 4px;font:inherit;font-size:14px;min-height:48px;
+    display:flex;flex-direction:column;align-items:center;cursor:pointer;color:var(--ink)}
+  .cal button small{font-size:10px;color:var(--muted)}
+  .cal button.ext{background:var(--warn-soft)}
+  .cal button.rest{background:transparent;border:1px dashed var(--line)}
+  .cal button.past{opacity:.35}
+  .cal button.today{box-shadow:inset 0 0 0 2px var(--accent)}
+  .cal button.sel{background:var(--accent);color:#fff}
+  .cal button.sel small{color:#fff}
+  .cal i{width:6px;height:6px;border-radius:50%;background:var(--warn);display:block;margin-top:2px}
   .stats{display:flex;gap:10px}
   .stats .card{flex:1;text-align:center;margin:0}
   .stats b{display:block;font-size:24px}
@@ -283,6 +295,56 @@ function details(t) {
   if (t.note) h += `<div class="note">${esc(t.note)}</div>`;
   return h;
 }
+// ---------- kalendarz miesiąca ----------
+const cal = { open: false, month: today().slice(0, 7), sel: today() };
+// prognoza: które zadania wypadną w które dni (zakłada, że robisz wszystko w terminie)
+function forecast(from, to) {
+  const map = {}, t0 = today();
+  const add = (d, t) => { if (d >= from && d <= to) (map[d] = map[d] || []).push(t); };
+  const canFall = (t, d) => fixed(t) ? (t.days?.length ? t.days.includes(wday(d)) : !isRest(d)) : (!isRest(d) && !isExtra(d));
+  for (const t of S.tasks) {
+    if (!active(t)) continue;
+    if (t.flex) { if (plannedOn(t)) add(t.planned, t); continue; }   // „pod pogodę” – tylko z wybraną datą
+    let d;
+    if (plannedOn(t)) { add(t.planned, t); d = addDays(t.planned, t.every); }
+    else { d = t.last ? addDays(t.last, t.every) : t0; if (d < t0) d = t0; }
+    for (let i = 0; i < 400 && d <= to; i++) {
+      for (let k = 0; k < 14 && !canFall(t, d); k++) d = addDays(d, 1);
+      add(d, t);
+      d = addDays(d, t.every);
+    }
+  }
+  // dziś = dokładnie Twoja dzisiejsza lista
+  if (S.plan && t0 >= from && t0 <= to) map[t0] = [...S.plan.ids, ...S.plan.done.filter(id => !S.plan.ids.includes(id))].map(task).filter(Boolean);
+  return map;
+}
+function calendarCard() {
+  let h = `<div class="card"><button class="more" data-act="calToggle" style="font-size:15px;font-weight:600">📅 Plan na miesiąc ${cal.open ? '▴' : '▾'}</button>`;
+  if (!cal.open) return h + '</div>';
+  const [y, m] = cal.month.split('-').map(Number);
+  const n = new Date(y, m, 0).getDate(), first = cal.month + '-01', last = `${cal.month}-${String(n).padStart(2, '0')}`;
+  const t0 = today(), f = forecast(first < t0 ? t0 : first, last);
+  const title = new Date(y, m - 1, 15).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+  h += `<div class="row" style="margin-top:8px"><button class="btn ghost" data-act="calPrev">‹</button>
+    <div class="grow" style="text-align:center;font-weight:600;text-transform:capitalize">${title}</div><button class="btn ghost" data-act="calNext">›</button></div>
+    <div class="cal">${['Pn','Wt','Śr','Cz','Pt','So','Nd'].map(x => `<div class="hd">${x}</div>`).join('')}`;
+  for (let i = 0; i < (wday(first) + 6) % 7; i++) h += '<div></div>';
+  for (let i = 1; i <= n; i++) {
+    const d = `${cal.month}-${String(i).padStart(2, '0')}`, ts = f[d] || [], min = ts.reduce((a, t) => a + t.min, 0);
+    const cls = [d < t0 ? 'past' : '', d === t0 ? 'today' : '', d === cal.sel ? 'sel' : '', isRest(d) ? 'rest' : isExtra(d) ? 'ext' : ''].join(' ');
+    h += `<button class="${cls}" data-act="calDay" data-d="${d}">${i}<small>${d < t0 ? '' : min ? min + "'" : '–'}</small>${ts.some(t => t.big || t.planned) ? '<i></i>' : ''}</button>`;
+  }
+  h += `</div><p class="meta" style="margin:8px 0 0">Liczba pod dniem = minuty sprzątania · <span style="color:var(--warn)">●</span> duże lub zaplanowane · pomarańczowe tło = dzień extra</p>`;
+  // lista wybranego dnia
+  const sel = cal.sel, list = sel >= t0 ? (forecast(sel, sel)[sel] || []) : null;
+  h += `<h2 style="margin-top:14px">${fmtDay(sel) === 'dziś' ? 'Dziś' : fmtDay(sel).replace(/^./, c => c.toUpperCase())}${list ? ` · ${list.reduce((a, t) => a + t.min, 0)} min` : ''}</h2>`;
+  if (!list) h += `<p class="meta">To już minęło.</p>`;
+  else if (!list.length) h += `<p class="meta">${isRest(sel) ? 'Dzień wolny 🌿' : isExtra(sel) ? 'Dzień extra – nic nie zaplanowane.' : 'Nic nie wypada.'}</p>`;
+  else h += list.map(t => `<div class="row" style="padding:6px 0;border-top:1px solid var(--line)"><div class="grow">${room(t.room).emoji} ${esc(t.name)}
+      ${t.big ? '<b class="tag">DUŻE</b>' : ''}${plannedOn(t) === sel ? ' 📅' : ''}</div><span class="meta">${t.min} min</span>
+      ${sel === t0 && S.plan.done.includes(t.id) ? '<span class="due">✓</span>' : ''}</div>`).join('');
+  return h + '</div>';
+}
 function viewToday() {
   const P = S.plan;
   const list = [...P.ids, ...P.done.filter(id => !P.ids.includes(id))].map(task).filter(Boolean);
@@ -290,6 +352,7 @@ function viewToday() {
   const doneMin = list.filter(t => P.done.includes(t.id)).reduce((a, t) => a + t.min, 0);
   const allDone = list.length && list.every(t => P.done.includes(t.id));
   let h = '';
+  h += calendarCard();
   if (list.length) {
     h += `<div class="card"><div class="row"><div class="grow"><b>${doneMin} z ${total} min</b>
       <div class="meta">${P.done.length} z ${list.length} zadań</div></div></div>
@@ -469,6 +532,14 @@ V.onclick = e => {
     case 'undo': undoDone(id); if (S.plan.st) delete S.plan.st[id]; break;
     case 'skip': skip(id); break;
     case 'today': if (!S.plan.ids.includes(id)) S.plan.ids.push(id); save(); break;
+    case 'calToggle': cal.open = !cal.open; break;
+    case 'calDay': cal.sel = el.dataset.d; break;
+    case 'calPrev': case 'calNext': {
+      const [y, m] = cal.month.split('-').map(Number), dt = new Date(y, m - 1 + (el.dataset.act === 'calNext' ? 1 : -1), 15);
+      cal.month = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      cal.sel = cal.month === today().slice(0, 7) ? today() : cal.month + '-01';
+      break;
+    }
     case 'toggle': open.has(id) ? open.delete(id) : open.add(id); break;
     case 'step': toggleStep(id, +el.dataset.i); break;
     case 'extra': if (!addExtra()) alert('Wszystko już na liście albo zrobione dziś.'); break;
