@@ -88,7 +88,7 @@
 </style>
 </head>
 <body>
-<header><h1 id="title"></h1><div class="sub" id="sub"></div></header>
+<header><h1 id="title"></h1><div class="sub" id="sub"></div><div class="sub" id="cloud"></div></header>
 <main id="view"></main>
 <nav>
   <button data-tab="dzis"><span class="ico">☀️</span>Dziś</button>
@@ -97,7 +97,21 @@
 </nav>
 <dialog id="dlg"></dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.min.js"></script>
 <script>
+// ---------- chmura (Supabase) ----------
+// Klucz poniżej to klucz PUBLICZNY (anon / publishable) – z założenia jawny.
+// Dane chronią reguły dostępu w bazie (supabase/schema.sql) i logowanie.
+const SB_URL = '';
+const SB_KEY = '';
+const C = { user: null, home: null, members: [], timer: null, chan: null, otpEmail: null, busy: false };
+const DEV = localStorage.getItem('md.dev') || (() => { const d = Math.random().toString(36).slice(2); localStorage.setItem('md.dev', d); return d; })();
+(() => { // link z zaproszeniem: ?zaproszenie=KOD
+  const u = new URL(location.href), z = u.searchParams.get('zaproszenie');
+  if (z) { localStorage.setItem('md.invite', z); u.searchParams.delete('zaproszenie'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
+})();
+const sb = (SB_URL && SB_KEY && window.supabase) ? window.supabase.createClient(SB_URL, SB_KEY) : null;
+const myName = () => localStorage.getItem('md.name') || '';
 const KEY = 'mojDomownik.v1';
 const DNI = ['Nd','Pn','Wt','Śr','Cz','Pt','So'];
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -147,7 +161,85 @@ function defaults() {
 function indoor(rs) { return rs.filter(r => !r.whole && !r.outdoor); }
 function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.tasks) return s; } catch (e) {} return defaults(); }
 let S = load();
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const save = () => {
+  localStorage.setItem(KEY, JSON.stringify(S));
+  if (C.home) { clearTimeout(C.timer); setStatus('☁️ zapisuję…'); C.timer = setTimeout(push, 700); }
+};
+function setStatus(t) { const el = document.getElementById('cloud'); if (el) el.textContent = t; }
+async function push() {
+  S._dev = DEV; S._ts = Date.now();
+  localStorage.setItem(KEY, JSON.stringify(S));
+  const { error } = await sb.from('households').update({ data: S, updated_at: new Date().toISOString(), updated_by: C.user.id }).eq('id', C.home);
+  if (error) { setStatus('⚠️ nie zapisano w chmurze – spróbuję ponownie'); C.timer = setTimeout(push, 5000); }
+  else setStatus('☁️ zapisane w chmurze');
+}
+async function pull() {
+  if (!C.home) return;
+  const { data: h } = await sb.from('households').select('data').eq('id', C.home).single();
+  if (h?.data?.tasks && (h.data._ts || 0) > (S._ts || 0)) { S = h.data; localStorage.setItem(KEY, JSON.stringify(S)); render(); }
+}
+async function loadMembers() {
+  const { data } = await sb.from('members').select('user_id,name').eq('household_id', C.home).order('created_at');
+  C.members = data || [];
+}
+async function connect() {
+  if (C.busy) return; C.busy = true;
+  try {
+    setStatus('☁️ łączę…');
+    if (!myName()) {
+      const n = (prompt('Jak masz na imię? Zobaczą to domownicy.') || '').trim() || (C.user.email || '').split('@')[0];
+      localStorage.setItem('md.name', n);
+    }
+    const inv = localStorage.getItem('md.invite');
+    if (inv) {
+      const { data, error } = await sb.rpc('accept_invite', { p_code: inv, p_member_name: myName() });
+      localStorage.removeItem('md.invite');
+      if (error) alert('Zaproszenie: ' + error.message); else C.home = data;
+    }
+    if (!C.home) {
+      const { data: m } = await sb.from('members').select('household_id').eq('user_id', C.user.id).order('created_at').limit(1);
+      C.home = m?.[0]?.household_id || null;
+    }
+    if (!C.home) {
+      const { data, error } = await sb.rpc('create_household', { p_name: 'Mój dom', p_data: S, p_member_name: myName() });
+      if (error) throw error;
+      C.home = data;
+    }
+    const { data: h, error } = await sb.from('households').select('data').eq('id', C.home).single();
+    if (error) throw error;
+    if (h.data && h.data.tasks) { S = h.data; localStorage.setItem(KEY, JSON.stringify(S)); } else save();
+    await loadMembers();
+    if (C.chan) sb.removeChannel(C.chan);
+    C.chan = sb.channel('dom-' + C.home)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'households', filter: 'id=eq.' + C.home }, p => {
+        const d = p.new?.data;
+        if (d?.tasks && d._dev !== DEV) { S = d; localStorage.setItem(KEY, JSON.stringify(S)); render(); }
+      }).subscribe();
+    setStatus('☁️ zapisane w chmurze');
+  } catch (e) { setStatus('⚠️ chmura: ' + (e.message || e)); }
+  C.busy = false; render();
+}
+async function startCloud() {
+  if (!sb) return;
+  sb.auth.onAuthStateChange((ev, sess) => {
+    if (sess?.user && !C.user) { C.user = sess.user; setTimeout(connect, 0); }
+    if (ev === 'SIGNED_OUT') { C.user = null; C.home = null; C.members = []; setStatus(''); render(); }
+  });
+  const { data: { session } } = await sb.auth.getSession();
+  if (session && !C.user) { C.user = session.user; connect(); }
+  else if (!session && localStorage.getItem('md.invite')) { tab = 'ustawienia'; render(); }
+}
+async function invite() {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(10)), b => abc[b % abc.length]).join('');
+  const { error } = await sb.from('invites').insert({ code, household_id: C.home, created_by: C.user.id });
+  if (error) return alert('Nie udało się utworzyć zaproszenia: ' + error.message);
+  const url = location.origin + location.pathname + '?zaproszenie=' + code;
+  const text = `${myName() || 'Ktoś'} zaprasza Cię do wspólnego sprzątania w aplikacji Mój Domownik. Otwórz link i zaloguj się mailem (link ważny 7 dni, jednorazowy):`;
+  if (navigator.share) { try { await navigator.share({ title: 'Mój Domownik – zaproszenie', text, url }); return; } catch (e) {} }
+  try { await navigator.clipboard.writeText(text + ' ' + url); } catch (e) {}
+  prompt('Link skopiowany. Wyślij go domownikowi (SMS, Messenger, mail):', url);
+}
 
 // ---------- logika ----------
 const room = id => S.rooms.find(r => r.id === id) || { name:'?', emoji:'•' };
@@ -223,6 +315,7 @@ function markDone(id) {
   S.plan.prev[id] = t.last;
   S.plan.prevPl = S.plan.prevPl || {}; S.plan.prevPl[id] = t.planned || null;
   t.last = d; t.planned = null;
+  if (myName()) { t.lastBy = myName(); S.plan.by = S.plan.by || {}; S.plan.by[id] = myName(); }
   if (!S.plan.done.includes(id)) S.plan.done.push(id);
   S.hist[d] = (S.hist[d] || 0) + 1;
   save();
@@ -233,6 +326,7 @@ function undoDone(id) {
   if (id in S.plan.prev) t.last = S.plan.prev[id];
   if (S.plan.prevPl && id in S.plan.prevPl) t.planned = S.plan.prevPl[id];
   S.plan.done = S.plan.done.filter(x => x !== id);
+  if (S.plan.by) delete S.plan.by[id];
   S.hist[d] = Math.max(0, (S.hist[d] || 1) - 1);
   save();
 }
@@ -377,6 +471,8 @@ function viewToday() {
   const doneMin = list.filter(t => P.done.includes(t.id)).reduce((a, t) => a + t.min, 0);
   const allDone = list.length && list.every(t => P.done.includes(t.id));
   let h = '';
+  if (sb && !C.user) h += `<div class="card row"><div class="grow"><b>☁️ Zapisuj w chmurze</b><div class="meta">Zaloguj się, żeby mieć dane na telefonie i komputerze i zaprosić domowników.</div></div>
+    <button class="btn" data-act="goSettings">Zaloguj</button></div>`;
   const aw = (S.away || []).filter(a => a.to >= today() && a.from <= addDays(today(), 14)).sort((a, b) => a.from < b.from ? -1 : 1)[0];
   if (aw) h += `<div class="card">🧳 <b>${aw.from <= today() ? 'Nie ma Cię w domu' : 'Wyjazd'}</b> · ${fmtRange(aw)}
     <div class="meta">Zadania z tych dni są przesunięte na czas po powrocie.</div></div>`;
@@ -397,7 +493,7 @@ function viewToday() {
     h += `<div class="card task ${done ? 'done' : ''}"><div class="row">
       <button class="check" data-act="${done ? 'undo' : 'done'}" data-id="${t.id}">✓</button>
       <div class="grow"><div class="name">${esc(t.name)} <button class="more" data-act="editTask" data-id="${t.id}" title="Zmień czas i częstotliwość">✎</button></div>
-      <div class="meta">${t.big ? '<b class="tag">DUŻE</b> ' : ''}${r.emoji} ${esc(r.name)} · ${t.min} min</div>
+      <div class="meta">${t.big ? '<b class="tag">DUŻE</b> ' : ''}${r.emoji} ${esc(r.name)} · ${t.min} min${done && C.home && P.by?.[t.id] ? ` · ✓ ${esc(P.by[t.id])}` : ''}</div>
       ${hasMore(t) ? `<button class="more" data-act="toggle" data-id="${t.id}">${t.steps?.length ? `${stepsDone(t)}/${t.steps.length} ${kroki(t.steps.length)}` : 'notatka'} ${open.has(t.id) ? '▴' : '▾'}</button>` : ''}</div>
       ${done ? '' : `<button class="btn ghost" data-act="skip" data-id="${t.id}">Pomiń</button>`}
       </div>${open.has(t.id) ? details(t) : ''}</div>`;
@@ -427,7 +523,7 @@ function viewRooms() {
       h += `<div class="card task" style="${r.paused ? 'opacity:.55' : ''}"><div class="row">
         <div class="grow" data-act="editTask" data-id="${t.id}" style="cursor:pointer">
           <div class="name">${esc(t.name)} <span class="meta">✎</span></div>
-          <div class="meta">${freqTxt(t.every)} · ${t.min} min${t.steps?.length ? ` · ${t.steps.length} ${kroki(t.steps.length)}` : ''}${t.note ? ' · 📝' : ''}${t.big || t.days?.length || t.flex ? '<br>' : ''}${t.big ? '<b class="tag">DUŻE</b> ' : ''}${t.days?.length && !t.flex ? 'w ' + t.days.map(x => DNI[x]).join(', ') : ''}${t.flex ? '☀️ termin na pogodę' : ''}</div></div>
+          <div class="meta">${freqTxt(t.every)} · ${t.min} min${t.steps?.length ? ` · ${t.steps.length} ${kroki(t.steps.length)}` : ''}${t.note ? ' · 📝' : ''}${C.home && t.lastBy ? ` · ostatnio: ${esc(t.lastBy)}` : ''}${t.big || t.days?.length || t.flex ? '<br>' : ''}${t.big ? '<b class="tag">DUŻE</b> ' : ''}${t.days?.length && !t.flex ? 'w ' + t.days.map(x => DNI[x]).join(', ') : ''}${t.flex ? '☀️ termin na pogodę' : ''}</div></div>
         ${dueBadge(t)}
         ${t.last === today() ? '' : `<button class="check" data-act="quick" data-id="${t.id}" title="Zrobione dziś">✓</button>`}
       </div></div>`;
@@ -438,6 +534,25 @@ function viewRooms() {
   V.innerHTML = h;
 }
 
+function cloudCard() {
+  if (!sb) return `<div class="card"><b>☁️ Chmura i domownicy</b><p class="meta">Zapis w chmurze nie jest jeszcze włączony.</p></div>`;
+  const pending = localStorage.getItem('md.invite');
+  if (!C.user) {
+    let h = `<div class="card"><b>☁️ Chmura i domownicy</b>`;
+    if (pending) h += `<p><b>Masz zaproszenie do wspólnego domu 🏡</b><br><span class="meta">Zaloguj się mailem, a dołączysz automatycznie.</span></p>`;
+    else h += `<p class="meta">Zaloguj się mailem: dane zapiszą się w chmurze, zobaczysz je na każdym urządzeniu i zaprosisz domowników.</p>`;
+    if (!C.otpEmail) h += `<label>Twój e-mail</label><input id="email" type="email" autocomplete="email" placeholder="np. imie@gmail.com">
+      <div class="actions"><button class="btn primary" data-act="sendCode">Wyślij kod</button></div>`;
+    else h += `<p class="meta">Wysłałam kod na <b>${esc(C.otpEmail)}</b>. Wpisz go poniżej (albo kliknij link w mailu na tym samym urządzeniu).</p>
+      <label>Kod z maila</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" placeholder="np. 123456">
+      <div class="actions"><button class="btn ghost" data-act="otpBack">Inny e-mail</button><span class="sp"></span><button class="btn primary" data-act="verifyCode">Zaloguj</button></div>`;
+    return h + `</div>`;
+  }
+  return `<div class="card"><b>☁️ Chmura i domownicy</b>
+    <p class="meta">Zalogowana: ${esc(C.user.email || '')} · jako <b>${esc(myName())}</b> <button class="more" data-act="rename">zmień imię</button></p>
+    ${C.home ? `<label>Domownicy</label><div>${C.members.map(m => `<span class="due" style="margin:0 6px 6px 0;display:inline-block">${esc(m.name || '?')}</span>`).join('')}</div>
+    <div class="actions"><button class="btn primary" data-act="invite">+ Zaproś domownika</button><span class="sp"></span><button class="btn ghost" data-act="logout">Wyloguj</button></div>` : '<p class="meta">Łączę z chmurą…</p>'}</div>`;
+}
 function dayKind(d) { return S.settings.rest.includes(d) ? 'rest' : (S.settings.extra || []).includes(d) ? 'extra' : 'normal'; }
 function viewSettings() {
   const days7 = Object.values(S.hist).filter(Boolean);
@@ -450,6 +565,7 @@ function viewSettings() {
       return `<label class="${k === 'rest' ? 'on' : ''}" style="${k === 'extra' ? 'background:var(--warn-soft);color:var(--warn);border-color:var(--warn-soft)' : ''}"><input type="checkbox" data-day="${d}">${DNI[d]}<br><small>${k === 'rest' ? 'wolne' : k === 'extra' ? 'extra' : 'zwykły'}</small></label>`; }).join('')}</div>
     <p class="meta"><b>zwykły</b> – codzienne zadania · <b>extra</b> – tylko duże i zaplanowane (np. okna) · <b>wolne</b> – nic samo nie wpada; pojawi się tylko to, czemu sama dasz datę 📅 albo stały dzień</p>
     <p class="meta">Zmiany obowiązują od jutra (dzisiejsza lista się nie przetasuje).</p></div>`;
+  h += cloudCard();
   h += awayCard();
   h += `<div class="card"><b>Kopia danych</b><p class="meta">Dane są zapisane tylko w tej przeglądarce. Zrób kopię, zanim wyczyścisz przeglądarkę albo zmienisz telefon.</p>
     <div class="actions"><button class="btn" data-act="export">Pobierz kopię</button>
@@ -557,6 +673,28 @@ V.onclick = e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const id = el.dataset.id;
   switch (el.dataset.act) {
+    case 'goSettings': tab = 'ustawienia'; break;
+    case 'sendCode': {
+      const email = document.getElementById('email').value.trim(); if (!email) return;
+      sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } })
+        .then(({ error }) => { if (error) alert('Nie wysłano kodu: ' + error.message); else { C.otpEmail = email; render(); } });
+      return;
+    }
+    case 'otpBack': C.otpEmail = null; break;
+    case 'verifyCode': {
+      const token = document.getElementById('otp').value.replace(/\s/g, ''); if (!token) return;
+      sb.auth.verifyOtp({ email: C.otpEmail, token, type: 'email' })
+        .then(({ error }) => { if (error) alert('Kod nie pasuje albo wygasł: ' + error.message); else C.otpEmail = null; });
+      return;
+    }
+    case 'invite': invite(); return;
+    case 'logout': if (confirm('Wylogować? Dane zostaną w chmurze i w tej przeglądarce.')) { if (C.chan) sb.removeChannel(C.chan); sb.auth.signOut(); } return;
+    case 'rename': {
+      const n = (prompt('Twoje imię (widzą je domownicy):', myName()) || '').trim(); if (!n) return;
+      localStorage.setItem('md.name', n);
+      sb.from('members').update({ name: n }).eq('household_id', C.home).eq('user_id', C.user.id).then(loadMembers).then(render);
+      return;
+    }
     case 'done': { const t = task(id); if (t?.steps?.length) { S.plan.st = S.plan.st || {}; S.plan.st[id] = t.steps.map(() => true); } markDone(id); break; }
     case 'undo': undoDone(id); if (S.plan.st) delete S.plan.st[id]; break;
     case 'skip': skip(id); break;
@@ -603,8 +741,9 @@ V.onchange = e => {
   setPlanned(task(id), e.target.value); render();
 };
 // odświeżenie po północy / powrocie do aplikacji
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); pull(); } });
 render();
+startCloud();
 </script>
 </body>
 </html>
