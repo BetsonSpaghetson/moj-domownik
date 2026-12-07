@@ -114,7 +114,7 @@ function defaults() {
     ['Ogródek','🌱',{outdoor:true,paused:true},[['Koszenie',14,180,null,{big:true,flex:true}],
       ['Wyrywanie chwastów',14,180,null,{big:true,flex:true}],['Podlewanie',1,30,null,{flex:true}]]],
   ];
-  const S = { v:1, settings:{ budget:30, rest:[] }, rooms:[], tasks:[], hist:{}, plan:null };
+  const S = { v:1, settings:{ budget:30, rest:[], extra:[6,0] }, rooms:[], tasks:[], hist:{}, plan:null };
   const t0 = today();
   for (const [name, emoji, flags, tasks] of rooms) {
     const id = uid(); S.rooms.push({ id, name, emoji, ...flags });
@@ -151,6 +151,7 @@ function freqTxt(e) {
   return `co ${e} dni`;
 }
 const isRest = d => S.settings.rest.includes(new Date(d + 'T12:00').getDay());
+const isExtra = d => (S.settings.extra || []).includes(new Date(d + 'T12:00').getDay());
 const wday = d => new Date(d + 'T12:00').getDay();
 const DNI_DLUGO = ['niedziela','poniedziałek','wtorek','środa','czwartek','piątek','sobota'];
 // kiedy duże zadanie trafi na listę „Dziś”
@@ -159,7 +160,8 @@ function nextDate(t) {
   let d = t.last ? addDays(t.last, t.every) : today();
   if (d < today()) d = today();
   for (let i = 0; i < 21; i++) {
-    if (!isRest(d) && (!t.days?.length || t.days.includes(wday(d)))) return d;
+    // stały dzień ustawiony przez Ciebie działa także w dzień wolny
+    if (t.days?.length ? t.days.includes(wday(d)) : !isRest(d)) return d;
     d = addDays(d, 1);
   }
   return d;
@@ -170,12 +172,13 @@ const fmtDay = d => d === today() ? 'dziś' : d === addDays(today(), 1) ? 'jutro
 function ensurePlan() {
   const d = today();
   if (S.plan && S.plan.date === d) return;
-  const ids = [];
+  // zadanie z wybraną datą wpada zawsze – także w dzień wolny
+  const ids = S.tasks.filter(t => active(t) && t.planned === d).map(t => t.id);
+  // zadania ze stałym dniem / duże (w kolejności z listy, np. najpierw odkurzanie, potem mop)
+  for (const t of S.tasks.filter(t => active(t) && fixed(t) && !plannedOn(t) && nextDate(t) === d)) ids.push(t.id);
   if (!isRest(d)) {
-    let sum = 0;
-    // duże zadania na ten dzień (w kolejności z listy, np. najpierw odkurzanie, potem mopowanie)
-    for (const t of S.tasks.filter(t => active(t) && (t.planned === d || (fixed(t) && !plannedOn(t) && nextDate(t) === d)))) { ids.push(t.id); sum += t.min; }
-    const cand = S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && score(t) >= 1).sort((a, b) => score(b) - score(a));
+    let sum = S.tasks.filter(t => ids.includes(t.id)).reduce((a, t) => a + t.min, 0);
+    const cand = isExtra(d) ? [] : S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && score(t) >= 1).sort((a, b) => score(b) - score(a));
     for (const t of cand) {
       if (sum + t.min > S.settings.budget && ids.length) continue;
       ids.push(t.id); sum += t.min;
@@ -234,7 +237,7 @@ function streak() {
   if (!(S.hist[d] > 0)) d = addDays(d, -1);
   for (let i = 0; i < 3650; i++) {
     if (S.hist[d] > 0) n++;
-    else if (!isRest(d)) break;
+    else if (!isRest(d) && !isExtra(d)) break;
     d = addDays(d, -1);
   }
   return n;
@@ -290,8 +293,8 @@ function viewToday() {
       <div class="bar"><i style="width:${total ? Math.round(doneMin / total * 100) : 0}%"></i></div></div>`;
   }
   if (!list.length) {
-    h += `<div class="empty"><div class="big">${isRest(P.date) ? '🌿' : '😌'}</div>
-      <p>${isRest(P.date) ? 'Dziś dzień wolny od sprzątania.' : 'Na dziś nic nie zalega. Dom ogarnięty!'}</p></div>`;
+    h += `<div class="empty"><div class="big">${isRest(P.date) ? '🌿' : isExtra(P.date) ? '🪟' : '😌'}</div>
+      <p>${isRest(P.date) ? 'Dziś dzień wolny od sprzątania.' : isExtra(P.date) ? 'Dzień na zadania extra. Wybierz coś niżej albo odpocznij.' : 'Na dziś nic nie zalega. Dom ogarnięty!'}</p></div>`;
   } else if (allDone) {
     h += `<div class="empty"><div class="big">🎉</div><p>Wszystko na dziś zrobione.</p></div>`;
   }
@@ -306,7 +309,7 @@ function viewToday() {
       </div>${open.has(t.id) ? details(t) : ''}</div>`;
   }
   h += `<button class="btn full" data-act="extra" style="margin-top:12px">+ Dorzuć coś jeszcze</button>`;
-  const flex = S.tasks.filter(t => t.flex && active(t) && !plannedOn(t) && dueIn(t) <= 3 && !P.ids.includes(t.id) && t.last !== today());
+  const flex = S.tasks.filter(t => t.flex && active(t) && !plannedOn(t) && dueIn(t) <= (isExtra(P.date) ? 14 : 3) && !P.ids.includes(t.id) && t.last !== today());
   if (flex.length) h += `<h2>Wybierz dzień (np. pod pogodę)</h2>` + flex.map(t =>
     `<div class="card row"><div class="grow"><div class="name">${room(t.room).emoji} ${esc(t.name)}</div>
      <div class="meta">${t.min} min · ${freqTxt(t.every)}${dueIn(t) > 0 ? ` · termin za ${dueIn(t)} d.` : ''}</div></div>
@@ -341,6 +344,7 @@ function viewRooms() {
   V.innerHTML = h;
 }
 
+function dayKind(d) { return S.settings.rest.includes(d) ? 'rest' : (S.settings.extra || []).includes(d) ? 'extra' : 'normal'; }
 function viewSettings() {
   const days7 = Object.values(S.hist).filter(Boolean);
   const totalDone = days7.reduce((a, b) => a + b, 0);
@@ -349,8 +353,10 @@ function viewSettings() {
     <div class="card"><b>${S.tasks.length}</b><span class="meta">zadań w planie</span></div></div>`;
   h += `<div class="card"><label>Ile minut dziennie?</label>
     <select id="budget">${[10, 15, 20, 30, 45].map(m => `<option ${m === S.settings.budget ? 'selected' : ''} value="${m}">${m} minut</option>`).join('')}</select>
-    <label>Dni wolne od sprzątania</label>
-    <div class="days">${[1,2,3,4,5,6,0].map(d => `<label class="${S.settings.rest.includes(d) ? 'on' : ''}"><input type="checkbox" data-day="${d}" ${S.settings.rest.includes(d) ? 'checked' : ''}>${DNI[d]}</label>`).join('')}</div>
+    <label>Jakie są dni tygodnia? (klikaj, żeby zmienić)</label>
+    <div class="days">${[1,2,3,4,5,6,0].map(d => { const k = dayKind(d);
+      return `<label class="${k === 'rest' ? 'on' : ''}" style="${k === 'extra' ? 'background:var(--warn-soft);color:var(--warn);border-color:var(--warn-soft)' : ''}"><input type="checkbox" data-day="${d}">${DNI[d]}<br><small>${k === 'rest' ? 'wolne' : k === 'extra' ? 'extra' : 'zwykły'}</small></label>`; }).join('')}</div>
+    <p class="meta"><b>zwykły</b> – codzienne zadania · <b>extra</b> – tylko duże i zaplanowane (np. okna) · <b>wolne</b> – nic samo nie wpada; pojawi się tylko to, czemu sama dasz datę 📅 albo stały dzień</p>
     <p class="meta">Zmiany obowiązują od jutra (dzisiejsza lista się nie przetasuje).</p></div>`;
   h += `<div class="card"><b>Kopia danych</b><p class="meta">Dane są zapisane tylko w tej przeglądarce. Zrób kopię, zanim wyczyścisz przeglądarkę albo zmienisz telefon.</p>
     <div class="actions"><button class="btn" data-act="export">Pobierz kopię</button>
@@ -359,8 +365,11 @@ function viewSettings() {
   V.innerHTML = h;
   document.getElementById('budget').onchange = e => { S.settings.budget = +e.target.value; save(); };
   V.querySelectorAll('[data-day]').forEach(cb => cb.onchange = () => {
-    const d = +cb.dataset.day;
-    S.settings.rest = cb.checked ? [...S.settings.rest, d] : S.settings.rest.filter(x => x !== d);
+    const d = +cb.dataset.day, k = dayKind(d);
+    S.settings.rest = S.settings.rest.filter(x => x !== d);
+    S.settings.extra = (S.settings.extra || []).filter(x => x !== d);
+    if (k === 'normal') S.settings.extra.push(d);      // zwykły → extra → wolne → zwykły
+    else if (k === 'extra') S.settings.rest.push(d);
     save(); render();
   });
   document.getElementById('imp').onchange = e => {
