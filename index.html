@@ -76,6 +76,7 @@
   .cal button small{font-size:10px;color:var(--muted)}
   .cal button.ext{background:var(--warn-soft)}
   .cal button.rest{background:transparent;border:1px dashed var(--line)}
+  .cal button.away{background:transparent;color:var(--muted)}
   .cal button.past{opacity:.35}
   .cal button.today{box-shadow:inset 0 0 0 2px var(--accent)}
   .cal button.sel{background:var(--accent);color:#fff}
@@ -152,9 +153,21 @@ const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 const room = id => S.rooms.find(r => r.id === id) || { name:'?', emoji:'•' };
 const task = id => S.tasks.find(t => t.id === id);
 const score = t => t.last ? diff(t.last, today()) / t.every : 99;
-const dueIn = t => t.last ? t.every - diff(t.last, today()) : 0;
+const isAway = d => (S.away || []).some(a => d >= a.from && d <= a.to);
+// termin, który wypada w czasie wyjazdu, przesuwa się o długość wyjazdu (odstępy zostają, nic się nie spiętrza)
+function shiftAway(d) {
+  for (let k = 0; k < 10; k++) {
+    const a = (S.away || []).find(a => d >= a.from && d <= a.to);
+    if (!a) return d;
+    d = addDays(d, diff(a.from, a.to) + 1);
+  }
+  return d;
+}
+const effDue = t => shiftAway(t.last ? addDays(t.last, t.every) : today());
+const dueIn = t => t.last ? diff(today(), effDue(t)) : 0;
 const active = t => !room(t.room).paused;
-const plannedOn = t => t.planned && t.planned >= today() ? t.planned : null;
+// wybrana data, która wypada w czasie wyjazdu, przechodzi na pierwszy dzień po powrocie
+const plannedOn = t => { if (!t.planned) return null; let d = t.planned; for (let k = 0; k < 400 && isAway(d); k++) d = addDays(d, 1); return d >= today() ? d : null; };
 const fixed = t => (t.big || t.days?.length) && !t.flex;   // ma swój dzień, poza limitem minut
 function freqTxt(e) {
   if (e === 1) return 'codziennie';
@@ -168,12 +181,12 @@ const wday = d => new Date(d + 'T12:00').getDay();
 const DNI_DLUGO = ['niedziela','poniedziałek','wtorek','środa','czwartek','piątek','sobota'];
 // kiedy duże zadanie trafi na listę „Dziś”
 function nextDate(t) {
-  if (plannedOn(t)) return t.planned;
+  if (plannedOn(t)) return plannedOn(t);
   let d = t.last ? addDays(t.last, t.every) : today();
   if (d < today()) d = today();
-  for (let i = 0; i < 21; i++) {
+  for (let i = 0; i < 400; i++) {
     // stały dzień ustawiony przez Ciebie działa także w dzień wolny
-    if (t.days?.length ? t.days.includes(wday(d)) : !isRest(d)) return d;
+    if (!isAway(d) && (t.days?.length ? t.days.includes(wday(d)) : !isRest(d))) return d;
     d = addDays(d, 1);
   }
   return d;
@@ -184,13 +197,14 @@ const fmtDay = d => d === today() ? 'dziś' : d === addDays(today(), 1) ? 'jutro
 function ensurePlan() {
   const d = today();
   if (S.plan && S.plan.date === d) { topUp(); return; }
+  if (isAway(d)) { S.plan = { date: d, ids: [], done: [], skipped: [], prev: {}, st: {} }; save(); return; }
   // zadanie z wybraną datą wpada zawsze – także w dzień wolny
-  const ids = S.tasks.filter(t => active(t) && t.planned === d).map(t => t.id);
+  const ids = S.tasks.filter(t => active(t) && plannedOn(t) === d).map(t => t.id);
   // zadania ze stałym dniem / duże (w kolejności z listy, np. najpierw odkurzanie, potem mop)
   for (const t of S.tasks.filter(t => active(t) && fixed(t) && !plannedOn(t) && nextDate(t) === d)) ids.push(t.id);
   if (!isRest(d)) {
     let sum = S.tasks.filter(t => ids.includes(t.id)).reduce((a, t) => a + t.min, 0);
-    const cand = isExtra(d) ? [] : S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && score(t) >= 1).sort((a, b) => score(b) - score(a));
+    const cand = isExtra(d) ? [] : S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && effDue(t) <= d).sort((a, b) => score(b) - score(a));
     for (const t of cand) ids.push(t.id);   // wszystko, co na dziś i zaległe
   }
   S.plan = { date: d, ids, done: [], skipped: [], prev: {}, st: {} };
@@ -198,9 +212,9 @@ function ensurePlan() {
 }
 // dopisuje do dzisiejszej listy zadania, które są na dziś, a jeszcze ich nie ma
 function topUp() {
-  const d = today(); if (isRest(d) || isExtra(d)) return;
+  const d = today(); if (isRest(d) || isExtra(d) || isAway(d)) return;
   const used = new Set([...S.plan.ids, ...S.plan.skipped, ...S.plan.done]);
-  const add = S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && !used.has(t.id) && t.last !== d && score(t) >= 1);
+  const add = S.tasks.filter(t => active(t) && !fixed(t) && !t.flex && !plannedOn(t) && !used.has(t.id) && t.last !== d && effDue(t) <= d);
   if (add.length) { add.sort((a, b) => score(b) - score(a)).forEach(t => S.plan.ids.push(t.id)); save(); }
 }
 function markDone(id) {
@@ -252,7 +266,7 @@ function streak() {
   if (!(S.hist[d] > 0)) d = addDays(d, -1);
   for (let i = 0; i < 3650; i++) {
     if (S.hist[d] > 0) n++;
-    else if (!isRest(d) && !isExtra(d)) break;
+    else if (!isRest(d) && !isExtra(d) && !isAway(d)) break;
     d = addDays(d, -1);
   }
   return n;
@@ -301,22 +315,33 @@ const cal = { open: false, month: today().slice(0, 7), sel: today() };
 function forecast(from, to) {
   const map = {}, t0 = today();
   const add = (d, t) => { if (d >= from && d <= to) (map[d] = map[d] || []).push(t); };
-  const canFall = (t, d) => fixed(t) ? (t.days?.length ? t.days.includes(wday(d)) : !isRest(d)) : (!isRest(d) && !isExtra(d));
+  const canFall = (t, d) => !isAway(d) && (fixed(t) ? (t.days?.length ? t.days.includes(wday(d)) : !isRest(d)) : (!isRest(d) && !isExtra(d)));
   for (const t of S.tasks) {
     if (!active(t)) continue;
-    if (t.flex) { if (plannedOn(t)) add(t.planned, t); continue; }   // „pod pogodę” – tylko z wybraną datą
+    if (t.flex) { if (plannedOn(t)) add(plannedOn(t), t); continue; }   // „pod pogodę” – tylko z wybraną datą
     let d;
-    if (plannedOn(t)) { add(t.planned, t); d = addDays(t.planned, t.every); }
-    else { d = t.last ? addDays(t.last, t.every) : t0; if (d < t0) d = t0; }
+    if (plannedOn(t)) { add(plannedOn(t), t); d = addDays(plannedOn(t), t.every); }
+    else { d = fixed(t) ? (t.last ? addDays(t.last, t.every) : t0) : effDue(t); if (d < t0) d = t0; }
     for (let i = 0; i < 400 && d <= to; i++) {
       for (let k = 0; k < 14 && !canFall(t, d); k++) d = addDays(d, 1);
       add(d, t);
-      d = addDays(d, t.every);
+      d = fixed(t) ? addDays(d, t.every) : shiftAway(addDays(d, t.every));
     }
   }
   // dziś = dokładnie Twoja dzisiejsza lista
   if (S.plan && t0 >= from && t0 <= to) map[t0] = [...S.plan.ids, ...S.plan.done.filter(id => !S.plan.ids.includes(id))].map(task).filter(Boolean);
   return map;
+}
+const fmtRange = a => `${a.from.slice(8, 10)}.${a.from.slice(5, 7)} – ${a.to.slice(8, 10)}.${a.to.slice(5, 7)}.${a.to.slice(0, 4)} (${diff(a.from, a.to) + 1} ${diff(a.from, a.to) ? 'dni' : 'dzień'})`;
+function awayCard() {
+  const list = (S.away || []).filter(a => a.to >= today()).sort((a, b) => a.from < b.from ? -1 : 1);
+  return `<div class="card"><b>🧳 Nie ma mnie w domu</b>
+    <p class="meta">W tych dniach nic się nie planuje. Zadania przesuwają się na czas po powrocie, z zachowaniem odstępów, żeby nie spiętrzyły się w jeden dzień.</p>
+    ${list.map(a => `<div class="row" style="padding:6px 0;border-top:1px solid var(--line)"><div class="grow">${fmtRange(a)}</div>
+      <button class="btn ghost" data-act="awayDel" data-id="${a.id}">Usuń</button></div>`).join('')}
+    <div class="row"><div class="grow"><label>Od</label><input type="date" id="awayFrom" min="${today()}"></div>
+      <div class="grow"><label>Do</label><input type="date" id="awayTo" min="${today()}"></div></div>
+    <div class="actions"><button class="btn primary" data-act="awayAdd">Dodaj wyjazd</button></div></div>`;
 }
 function calendarCard() {
   let h = `<div class="card"><button class="more" data-act="calToggle" style="font-size:15px;font-weight:600">📅 Plan na miesiąc ${cal.open ? '▴' : '▾'}</button>`;
@@ -331,15 +356,15 @@ function calendarCard() {
   for (let i = 0; i < (wday(first) + 6) % 7; i++) h += '<div></div>';
   for (let i = 1; i <= n; i++) {
     const d = `${cal.month}-${String(i).padStart(2, '0')}`, ts = f[d] || [], min = ts.reduce((a, t) => a + t.min, 0);
-    const cls = [d < t0 ? 'past' : '', d === t0 ? 'today' : '', d === cal.sel ? 'sel' : '', isRest(d) ? 'rest' : isExtra(d) ? 'ext' : ''].join(' ');
-    h += `<button class="${cls}" data-act="calDay" data-d="${d}">${i}<small>${d < t0 ? '' : min ? min + "'" : '–'}</small>${ts.some(t => t.big || t.planned) ? '<i></i>' : ''}</button>`;
+    const cls = [d < t0 ? 'past' : '', d === t0 ? 'today' : '', d === cal.sel ? 'sel' : '', isAway(d) ? 'away' : isRest(d) ? 'rest' : isExtra(d) ? 'ext' : ''].join(' ');
+    h += `<button class="${cls}" data-act="calDay" data-d="${d}">${i}<small>${isAway(d) ? '🧳' : d < t0 ? '' : min ? min + "'" : '–'}</small>${ts.some(t => t.big || t.planned) ? '<i></i>' : ''}</button>`;
   }
-  h += `</div><p class="meta" style="margin:8px 0 0">Liczba pod dniem = minuty sprzątania · <span style="color:var(--warn)">●</span> duże lub zaplanowane · pomarańczowe tło = dzień extra</p>`;
+  h += `</div><p class="meta" style="margin:8px 0 0">Liczba pod dniem = minuty sprzątania · <span style="color:var(--warn)">●</span> duże lub zaplanowane · pomarańczowe tło = dzień extra · 🧳 = wyjazd</p>`;
   // lista wybranego dnia
   const sel = cal.sel, list = sel >= t0 ? (forecast(sel, sel)[sel] || []) : null;
   h += `<h2 style="margin-top:14px">${fmtDay(sel) === 'dziś' ? 'Dziś' : fmtDay(sel).replace(/^./, c => c.toUpperCase())}${list ? ` · ${list.reduce((a, t) => a + t.min, 0)} min` : ''}</h2>`;
   if (!list) h += `<p class="meta">To już minęło.</p>`;
-  else if (!list.length) h += `<p class="meta">${isRest(sel) ? 'Dzień wolny 🌿' : isExtra(sel) ? 'Dzień extra – nic nie zaplanowane.' : 'Nic nie wypada.'}</p>`;
+  else if (!list.length) h += `<p class="meta">${isAway(sel) ? 'Nie ma Cię w domu 🧳' : isRest(sel) ? 'Dzień wolny 🌿' : isExtra(sel) ? 'Dzień extra – nic nie zaplanowane.' : 'Nic nie wypada.'}</p>`;
   else h += list.map(t => `<div class="row" style="padding:6px 0;border-top:1px solid var(--line)"><div class="grow">${room(t.room).emoji} ${esc(t.name)}
       ${t.big ? '<b class="tag">DUŻE</b>' : ''}${plannedOn(t) === sel ? ' 📅' : ''}</div><span class="meta">${t.min} min</span>
       ${sel === t0 && S.plan.done.includes(t.id) ? '<span class="due">✓</span>' : ''}</div>`).join('');
@@ -352,6 +377,9 @@ function viewToday() {
   const doneMin = list.filter(t => P.done.includes(t.id)).reduce((a, t) => a + t.min, 0);
   const allDone = list.length && list.every(t => P.done.includes(t.id));
   let h = '';
+  const aw = (S.away || []).filter(a => a.to >= today() && a.from <= addDays(today(), 14)).sort((a, b) => a.from < b.from ? -1 : 1)[0];
+  if (aw) h += `<div class="card">🧳 <b>${aw.from <= today() ? 'Nie ma Cię w domu' : 'Wyjazd'}</b> · ${fmtRange(aw)}
+    <div class="meta">Zadania z tych dni są przesunięte na czas po powrocie.</div></div>`;
   h += calendarCard();
   if (list.length) {
     h += `<div class="card"><div class="row"><div class="grow"><b>${doneMin} z ${total} min</b>
@@ -359,8 +387,8 @@ function viewToday() {
       <div class="bar"><i style="width:${total ? Math.round(doneMin / total * 100) : 0}%"></i></div></div>`;
   }
   if (!list.length) {
-    h += `<div class="empty"><div class="big">${isRest(P.date) ? '🌿' : isExtra(P.date) ? '🪟' : '😌'}</div>
-      <p>${isRest(P.date) ? 'Dziś dzień wolny od sprzątania.' : isExtra(P.date) ? 'Dzień na zadania extra. Wybierz coś niżej albo odpocznij.' : 'Na dziś nic nie zalega. Dom ogarnięty!'}</p></div>`;
+    h += `<div class="empty"><div class="big">${isAway(P.date) ? '🧳' : isRest(P.date) ? '🌿' : isExtra(P.date) ? '🪟' : '😌'}</div>
+      <p>${isAway(P.date) ? 'Nie ma Cię w domu – zadania czekają na Twój powrót.' : isRest(P.date) ? 'Dziś dzień wolny od sprzątania.' : isExtra(P.date) ? 'Dzień na zadania extra. Wybierz coś niżej albo odpocznij.' : 'Na dziś nic nie zalega. Dom ogarnięty!'}</p></div>`;
   } else if (allDone) {
     h += `<div class="empty"><div class="big">🎉</div><p>Wszystko na dziś zrobione.</p></div>`;
   }
@@ -422,6 +450,7 @@ function viewSettings() {
       return `<label class="${k === 'rest' ? 'on' : ''}" style="${k === 'extra' ? 'background:var(--warn-soft);color:var(--warn);border-color:var(--warn-soft)' : ''}"><input type="checkbox" data-day="${d}">${DNI[d]}<br><small>${k === 'rest' ? 'wolne' : k === 'extra' ? 'extra' : 'zwykły'}</small></label>`; }).join('')}</div>
     <p class="meta"><b>zwykły</b> – codzienne zadania · <b>extra</b> – tylko duże i zaplanowane (np. okna) · <b>wolne</b> – nic samo nie wpada; pojawi się tylko to, czemu sama dasz datę 📅 albo stały dzień</p>
     <p class="meta">Zmiany obowiązują od jutra (dzisiejsza lista się nie przetasuje).</p></div>`;
+  h += awayCard();
   h += `<div class="card"><b>Kopia danych</b><p class="meta">Dane są zapisane tylko w tej przeglądarce. Zrób kopię, zanim wyczyścisz przeglądarkę albo zmienisz telefon.</p>
     <div class="actions"><button class="btn" data-act="export">Pobierz kopię</button>
     <label class="btn" style="margin:0;color:var(--accent)">Wczytaj kopię<input type="file" id="imp" accept=".json" hidden></label></div></div>`;
@@ -532,6 +561,18 @@ V.onclick = e => {
     case 'undo': undoDone(id); if (S.plan.st) delete S.plan.st[id]; break;
     case 'skip': skip(id); break;
     case 'today': if (!S.plan.ids.includes(id)) S.plan.ids.push(id); save(); break;
+    case 'awayAdd': {
+      const f = document.getElementById('awayFrom').value, t = document.getElementById('awayTo').value || f;
+      if (!f) return alert('Wybierz datę „Od”.');
+      if (t < f) return alert('Data „Do” jest wcześniej niż „Od”.');
+      S.away = [...(S.away || []), { id: uid(), from: f, to: t }];
+      if (f <= today()) S.plan = null;          // wyjazd od dziś → dzisiejsza lista się przelicza
+      save(); break;
+    }
+    case 'awayDel':
+      S.away = (S.away || []).filter(a => a.id !== id);
+      if (S.plan && !S.plan.done.length) S.plan = null;
+      save(); break;
     case 'calToggle': cal.open = !cal.open; break;
     case 'calDay': cal.sel = el.dataset.d; break;
     case 'calPrev': case 'calNext': {
